@@ -1,0 +1,36 @@
+# Export only the packager's own C++ API from libpackager.so.
+#
+# The shared library statically bundles third-party code (curl, mbedtls, c-ares,
+# zlib, libpng, libxml2, libwebm, protobuf, mongoose). With default visibility
+# those symbols were exported and interposed the system libraries of the
+# embedding process: calls from the application and from other shared
+# libraries (libsoup, cairo, the system libcurl itself) were bound to the
+# bundled copies, which led to heap corruption.
+#
+# abseil stays exported: the packager executable links its own static abseil,
+# and both copies must resolve to the same flag and log registries.
+#
+# Patterns are matched against demangled names; '?' stands for a space.
+{
+  global:
+    extern "C++" {
+      shaka::*;
+      absl::*;
+      typeinfo?for?shaka::*;
+      typeinfo?name?for?shaka::*;
+      vtable?for?shaka::*;
+      VTT?for?shaka::*;
+      virtual?thunk?to?shaka::*;
+      non-virtual?thunk?to?shaka::*;
+      guard?variable?for?shaka::*;
+      typeinfo?for?absl::*;
+      typeinfo?name?for?absl::*;
+      vtable?for?absl::*;
+      VTT?for?absl::*;
+      virtual?thunk?to?absl::*;
+      non-virtual?thunk?to?absl::*;
+      guard?variable?for?absl::*;
+    };
+  local:
+    *;
+};

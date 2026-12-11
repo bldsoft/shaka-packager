@@ -167,6 +167,15 @@ if(BUILD_SHARED_LIBS)
   add_library(libpackager SHARED ${libpackager_sources})
   target_link_libraries(libpackager ${libpackager_deps})
   target_compile_definitions(libpackager PUBLIC SHAKA_IMPLEMENTATION)
+  if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    # Keep the bundled third-party libraries out of the dynamic symbol table,
+    # see libpackager.map.
+    set(libpackager_version_script "${CMAKE_CURRENT_SOURCE_DIR}/libpackager.map")
+    target_link_options(libpackager PRIVATE
+      "-Wl,--version-script=${libpackager_version_script}")
+    set_property(TARGET libpackager APPEND PROPERTY
+      LINK_DEPENDS "${libpackager_version_script}")
+  endif()
 else()
   add_library(libpackager STATIC ${libpackager_sources})
   target_link_libraries(libpackager ${libpackager_deps})
