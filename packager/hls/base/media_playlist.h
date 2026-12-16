@@ -11,6 +11,7 @@
 #include <filesystem>
 #include <list>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -323,6 +324,8 @@ class MediaPlaylist {
   // all them managed in MediaPlaylist.
   std::list<std::unique_ptr<HlsEntry>> entries_;
   double current_buffer_depth_ = 0;
+  // End of the last added segment in milliseconds. See AddSegmentInfoEntry().
+  std::optional<int64_t> last_segment_end_ms_;
   // A list to hold the file names of the segments to be removed temporarily.
   // Once a file is actually removed, it is removed from the list.
   std::list<std::string> segments_to_be_removed_;

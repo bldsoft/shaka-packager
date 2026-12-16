@@ -1371,6 +1371,103 @@ TEST_F(MediaPlaylistMultiSegmentTest, ProgramDateTime) {
   ASSERT_FILE_STREQ(kMemoryFilePath, kExpectedOutput);
 }
 
+// At 29.97 fps a segment lasts 6.4064 seconds. The date-times of adjacent
+// segments are then 6.406 or 6.407 seconds apart, and EXTINF has to say the
+// same.
+TEST_F(MediaPlaylistMultiSegmentTest, ExtInfMatchesProgramDateTime) {
+  mutable_hls_params()->add_program_date_time = true;
+
+  absl::Time reference_time;
+  std::string err;
+  bool ok = absl::ParseTime("%Y-%m-%dT%H:%M:%E3SZ", "2025-10-12T14:00:00.000Z",
+                            &reference_time, &err);
+  ASSERT_TRUE(ok) << err;
+  media_playlist_->SetReferenceTime(reference_time);
+
+  ASSERT_TRUE(media_playlist_->SetMediaInfo(valid_video_media_info_));
+  const int64_t kDuration = 576576;
+  media_playlist_->AddSegment("file1.ts", 0, kDuration, kZeroByteOffset,
+                              kMBytes);
+  media_playlist_->AddSegment("file2.ts", kDuration, kDuration,
+                              kZeroByteOffset, kMBytes);
+  media_playlist_->AddSegment("file3.ts", 2 * kDuration, kDuration,
+                              kZeroByteOffset, kMBytes);
+  // The timestamps jump forward by one second: not a rounding difference, so
+  // EXTINF of file3.ts stays the duration of the segment.
+  media_playlist_->AddSegment("file4.ts", 3 * kDuration + kTimeScale,
+                              kDuration, kZeroByteOffset, kMBytes);
+
+  const char kExpectedOutput[] =
+      "#EXTM3U\n"
+      "#EXT-X-VERSION:6\n"
+      "## Generated with https://github.com/shaka-project/shaka-packager "
+      "version test\n"
+      "#EXT-X-TARGETDURATION:7\n"
+      "#EXT-X-PLAYLIST-TYPE:VOD\n"
+      "#EXT-X-PROGRAM-DATE-TIME:2025-10-12T14:00:00.000Z\n"
+      "#EXTINF:6.406,\n"
+      "file1.ts\n"
+      "#EXT-X-PROGRAM-DATE-TIME:2025-10-12T14:00:06.406Z\n"
+      "#EXTINF:6.406,\n"
+      "file2.ts\n"
+      "#EXT-X-PROGRAM-DATE-TIME:2025-10-12T14:00:12.812Z\n"
+      "#EXTINF:6.407,\n"
+      "file3.ts\n"
+      "#EXT-X-PROGRAM-DATE-TIME:2025-10-12T14:00:20.219Z\n"
+      "#EXTINF:6.406,\n"
+      "file4.ts\n"
+      "#EXT-X-ENDLIST\n";
+
+  const char kMemoryFilePath[] = "memory://media.m3u8";
+  EXPECT_TRUE(media_playlist_->WriteToFile(kMemoryFilePath, false, true));
+  ASSERT_FILE_STREQ(kMemoryFilePath, kExpectedOutput);
+}
+
+// A segment that starts one tick after or before the end of the previous one
+// can fall into another millisecond. That is not a gap, and the date-times
+// still have to be EXTINF apart.
+TEST_F(MediaPlaylistMultiSegmentTest, ExtInfMatchesProgramDateTimeWithJitter) {
+  mutable_hls_params()->add_program_date_time = true;
+
+  absl::Time reference_time;
+  std::string err;
+  bool ok = absl::ParseTime("%Y-%m-%dT%H:%M:%E3SZ", "2025-10-12T14:00:00.000Z",
+                            &reference_time, &err);
+  ASSERT_TRUE(ok) << err;
+  media_playlist_->SetReferenceTime(reference_time);
+
+  ASSERT_TRUE(media_playlist_->SetMediaInfo(valid_video_media_info_));
+  // Ends at 6.399989 s, the next segment starts one tick later, at 6.400 s.
+  media_playlist_->AddSegment("file1.ts", 0, 575999, kZeroByteOffset, kMBytes);
+  // Ends at 12.800 s, the next segment starts one tick earlier, at 12.799989 s.
+  media_playlist_->AddSegment("file2.ts", 576000, 576000, kZeroByteOffset,
+                              kMBytes);
+  media_playlist_->AddSegment("file3.ts", 1151999, 576001, kZeroByteOffset,
+                              kMBytes);
+
+  const char kExpectedOutput[] =
+      "#EXTM3U\n"
+      "#EXT-X-VERSION:6\n"
+      "## Generated with https://github.com/shaka-project/shaka-packager "
+      "version test\n"
+      "#EXT-X-TARGETDURATION:7\n"
+      "#EXT-X-PLAYLIST-TYPE:VOD\n"
+      "#EXT-X-PROGRAM-DATE-TIME:2025-10-12T14:00:00.000Z\n"
+      "#EXTINF:6.399,\n"
+      "file1.ts\n"
+      "#EXT-X-PROGRAM-DATE-TIME:2025-10-12T14:00:06.399Z\n"
+      "#EXTINF:6.401,\n"
+      "file2.ts\n"
+      "#EXT-X-PROGRAM-DATE-TIME:2025-10-12T14:00:12.800Z\n"
+      "#EXTINF:6.400,\n"
+      "file3.ts\n"
+      "#EXT-X-ENDLIST\n";
+
+  const char kMemoryFilePath[] = "memory://media.m3u8";
+  EXPECT_TRUE(media_playlist_->WriteToFile(kMemoryFilePath, false, true));
+  ASSERT_FILE_STREQ(kMemoryFilePath, kExpectedOutput);
+}
+
 TEST_F(MediaPlaylistMultiSegmentTest, ProgramDateTimeWithDiscontinuity) {
   mutable_hls_params()->add_program_date_time = true;
 

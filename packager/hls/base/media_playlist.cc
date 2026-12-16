@@ -10,6 +10,7 @@
 #include <cinttypes>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <filesystem>
 #include <iterator>
 #include <list>
@@ -48,6 +49,11 @@ int32_t GetTimeScale(const MediaInfo& media_info) {
   if (media_info.has_audio_info())
     return media_info.audio_info().time_scale();
   return 0;
+}
+
+// Converts |time| in |time_scale| units to whole milliseconds.
+int64_t ToMilliseconds(int64_t time, int32_t time_scale) {
+  return time / time_scale * 1000 + time % time_scale * 1000 / time_scale;
 }
 
 std::string AdjustVideoCodec(const std::string& codec) {
@@ -187,9 +193,11 @@ class SegmentInfoEntry : public HlsEntry {
   // It uses |previous_segment_end_offset| to determine if it has to also
   // specify the start byte offset in the tag.
   // |start_time| is in timescale.
+  // |start_ms| is the start time that EXT-X-PROGRAM-DATE-TIME is derived from.
   // |duration_seconds| is duration in seconds.
   SegmentInfoEntry(const std::string& file_name,
                    int64_t start_time,
+                   int64_t start_ms,
                    double duration_seconds,
                    bool use_byte_range,
                    uint64_t start_byte_offset,
@@ -198,6 +206,7 @@ class SegmentInfoEntry : public HlsEntry {
 
   std::string ToString() override;
   int64_t start_time() const { return start_time_; }
+  int64_t start_ms() const { return start_ms_; }
   double duration_seconds() const { return duration_seconds_; }
   void set_duration_seconds(double duration_seconds) {
     duration_seconds_ = duration_seconds;
@@ -209,6 +218,7 @@ class SegmentInfoEntry : public HlsEntry {
 
   const std::string file_name_;
   const int64_t start_time_;
+  const int64_t start_ms_;
   double duration_seconds_;
   const bool use_byte_range_;
   const uint64_t start_byte_offset_;
@@ -218,6 +228,7 @@ class SegmentInfoEntry : public HlsEntry {
 
 SegmentInfoEntry::SegmentInfoEntry(const std::string& file_name,
                                    int64_t start_time,
+                                   int64_t start_ms,
                                    double duration_seconds,
                                    bool use_byte_range,
                                    uint64_t start_byte_offset,
@@ -226,6 +237,7 @@ SegmentInfoEntry::SegmentInfoEntry(const std::string& file_name,
     : HlsEntry(HlsEntry::EntryType::kExtInf),
       file_name_(file_name),
       start_time_(start_time),
+      start_ms_(start_ms),
       duration_seconds_(duration_seconds),
       use_byte_range_(use_byte_range),
       start_byte_offset_(start_byte_offset),
@@ -550,9 +562,7 @@ bool MediaPlaylist::WriteToFile(const std::filesystem::path& file_path,
       const SegmentInfoEntry* segment =
           static_cast<const SegmentInfoEntry*>(entry.get());
       const absl::Time program_time =
-          reference_time_ +
-          absl::Seconds(static_cast<double>(segment->start_time()) /
-                        time_scale_);
+          reference_time_ + absl::Milliseconds(segment->start_ms());
       ProgramDateTimeEntry date_time(program_time);
       absl::StrAppendFormat(&content, "%s\n", date_time.ToString().c_str());
     }
@@ -682,7 +692,7 @@ void MediaPlaylist::AddSegmentInfoEntry(const std::string& segment_file_name,
                  << " cannot be calculated. The output will be wrong.";
 
     entries_.emplace_back(new SegmentInfoEntry(
-        segment_file_name, 0.0, 0.0, use_byte_range_, start_byte_offset, size,
+        segment_file_name, 0, 0, 0.0, use_byte_range_, start_byte_offset, size,
         previous_segment_end_offset_));
     return;
   }
@@ -694,8 +704,20 @@ void MediaPlaylist::AddSegmentInfoEntry(const std::string& segment_file_name,
   // durations (in the manifest/playlist) after sliding the window.
   SlideWindow();
 
+  // EXTINF and EXT-X-PROGRAM-DATE-TIME are both written in milliseconds, so
+  // the segment is put on a millisecond grid here, once, and both tags are
+  // derived from that. The date-times of adjacent segments are then exactly
+  // EXTINF apart. Players that expect it (Shaka Player) otherwise take a
+  // segment they already have for a new one and play it twice.
+  int64_t start_ms = ToMilliseconds(start_time, time_scale_);
+  // Timestamps a few ticks off the end of the previous segment are not a gap.
+  if (last_segment_end_ms_ && std::abs(start_ms - *last_segment_end_ms_) <= 1)
+    start_ms = *last_segment_end_ms_;
+  last_segment_end_ms_ = std::max(
+      start_ms, ToMilliseconds(start_time + duration, time_scale_));
+
   const double segment_duration_seconds =
-      static_cast<double>(duration) / time_scale_;
+      (*last_segment_end_ms_ - start_ms) / 1000.0;
   longest_segment_duration_seconds_ =
       std::max(longest_segment_duration_seconds_, segment_duration_seconds);
   bandwidth_estimator_.AddBlock(size, segment_duration_seconds);
@@ -715,8 +737,8 @@ void MediaPlaylist::AddSegmentInfoEntry(const std::string& segment_file_name,
   }
 
   entries_.emplace_back(new SegmentInfoEntry(
-      segment_file_name, start_time, segment_duration_seconds, use_byte_range_,
-      start_byte_offset, size, previous_segment_end_offset_));
+      segment_file_name, start_time, start_ms, segment_duration_seconds,
+      use_byte_range_, start_byte_offset, size, previous_segment_end_offset_));
   previous_segment_end_offset_ = start_byte_offset + size - 1;
 }
 
